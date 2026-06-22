@@ -484,6 +484,115 @@ def broken_pair_count(assignment: Dict[str, int], pairs: Set[Tuple[str, str]]) -
     return sum(1 for a, b in pairs if assignment.get(a) != assignment.get(b))
 
 
+def class_label(index: int) -> str:
+    """Επιστρέφει ετικέτα τμήματος στη μορφή Α1, Α2, Α3..."""
+    return f"Α{index + 1}"
+
+
+def make_allocation_output(df: pd.DataFrame, cols: Dict[str, str], assignment: Dict[str, int]) -> pd.DataFrame:
+    """Δημιουργεί το φύλλο 'Συνολική κατανομή' στη μορφή που ζητήθηκε."""
+    name_col = cols["name"]
+    output_cols = []
+    rename_map = {}
+
+    output_cols.append(name_col)
+    rename_map[name_col] = "ΟΝΟΜΑ"
+
+    standard = [
+        ("gender", "ΦΥΛΟ"),
+        ("teacher_child", "ΠΑΙΔΙ_ΕΚΠΑΙΔΕΥΤΙΚΟΥ"),
+        ("lively", "ΖΩΗΡΟΣ"),
+        ("special", "ΙΔΙΑΙΤΕΡΟΤΗΤΑ"),
+        ("language", "ΚΑΛΗ_ΓΝΩΣΗ_ΕΛΛΗΝΙΚΩΝ"),
+        ("friends", "ΦΙΛΟΙ"),
+        ("conflict", "ΣΥΓΚΡΟΥΣΗ"),
+        ("performance", "ΕΠΙΔΟΣΗ"),
+    ]
+    for key, final_name in standard:
+        col = cols.get(key)
+        if col and col in df.columns:
+            output_cols.append(col)
+            rename_map[col] = final_name
+        else:
+            df[final_name] = ""
+            output_cols.append(final_name)
+            rename_map[final_name] = final_name
+
+    out = df.copy()
+    out.insert(0, "ΤΜΗΜΑ", out[name_col].map(lambda n: class_label(assignment[n])))
+    out = out[["ΤΜΗΜΑ"] + output_cols].rename(columns=rename_map)
+    out = out.sort_values(["ΤΜΗΜΑ", "ΟΝΟΜΑ"]).reset_index(drop=True)
+    return out
+
+
+def make_stats_output(df: pd.DataFrame, cols: Dict[str, str], assignment: Dict[str, int], num_classes: int) -> pd.DataFrame:
+    """Δημιουργεί το φύλλο 'Στατιστικά' όπως στο δείγμα."""
+    raw_stats = class_stats(df, cols, assignment, num_classes)
+    rows = []
+    for i, row in raw_stats.iterrows():
+        rows.append({
+            "Τμήμα": class_label(i),
+            "Σύνολο": int(row["ΣΥΝΟΛΟ"]),
+            "Αγόρια": int(row["ΑΓΟΡΙΑ"]),
+            "Κορίτσια": int(row["ΚΟΡΙΤΣΙΑ"]),
+            "Καλή γνώση Ν": int(row["ΚΑΛΗ_ΓΝΩΣΗ_ΕΛΛΗΝΙΚΩΝ"]),
+            "Όχι καλή Ο": int(row["ΟΧΙ_ΚΑΛΗ_ΓΝΩΣΗ"]),
+            "Επίδοση 1": int(row["ΕΠΙΔΟΣΗ_1"]),
+            "Επίδοση 2": int(row["ΕΠΙΔΟΣΗ_2"]),
+            "Επίδοση 3": int(row["ΕΠΙΔΟΣΗ_3"]),
+            "Παιδί εκπαιδευτικού": int(row["ΠΑΙΔΙΑ_ΕΚΠΑΙΔΕΥΤΙΚΩΝ"]),
+            "Ζωηρός": int(row["ΖΩΗΡΟΙ"]),
+            "Ιδιαιτερότητα": int(row["ΙΔΙΑΙΤΕΡΟΤΗΤΕΣ"]),
+        })
+    stats_df = pd.DataFrame(rows)
+
+    metric_rows = []
+    metric_columns = [
+        "Σύνολο", "Αγόρια", "Κορίτσια", "Καλή γνώση Ν", "Όχι καλή Ο",
+        "Επίδοση 1", "Επίδοση 2", "Επίδοση 3", "Παιδί εκπαιδευτικού", "Ζωηρός", "Ιδιαιτερότητα"
+    ]
+    for metric in metric_columns:
+        values = stats_df[metric].tolist()
+        metric_rows.append({
+            "Μετρική": metric,
+            "Spread": max(values) - min(values),
+            "Ελάχιστο": min(values),
+            "Μέγιστο": max(values),
+        })
+    spread_df = pd.DataFrame(metric_rows)
+    return stats_df, spread_df
+
+
+def make_friendship_checks(assignment: Dict[str, int], pairs: Set[Tuple[str, str]]) -> pd.DataFrame:
+    rows = []
+    for a, b in sorted(pairs):
+        ta = class_label(assignment[a]) if a in assignment else ""
+        tb = class_label(assignment[b]) if b in assignment else ""
+        rows.append({
+            "Μαθητής Α": a,
+            "Μαθητής Β": b,
+            "Τμήμα Α": ta,
+            "Τμήμα Β": tb,
+            "Έλεγχος": "✅ Μαζί" if ta == tb else "❌ Σπασμένη φιλία",
+        })
+    return pd.DataFrame(rows, columns=["Μαθητής Α", "Μαθητής Β", "Τμήμα Α", "Τμήμα Β", "Έλεγχος"])
+
+
+def make_conflict_checks(assignment: Dict[str, int], conflicts: Set[Tuple[str, str]]) -> pd.DataFrame:
+    rows = []
+    for a, b in sorted(conflicts):
+        ta = class_label(assignment[a]) if a in assignment else ""
+        tb = class_label(assignment[b]) if b in assignment else ""
+        rows.append({
+            "Μαθητής Α": a,
+            "Μαθητής Β": b,
+            "Τμήμα Α": ta,
+            "Τμήμα Β": tb,
+            "Έλεγχος": "✅ Χωριστά" if ta != tb else "❌ Ίδιο τμήμα",
+        })
+    return pd.DataFrame(rows, columns=["Μαθητής Α", "Μαθητής Β", "Τμήμα Α", "Τμήμα Β", "Έλεγχος"])
+
+
 def export_results(
     df: pd.DataFrame,
     cols: Dict[str, str],
@@ -495,39 +604,77 @@ def export_results(
     num_classes: int,
     target_sizes: Optional[List[int]] = None,
 ):
-    out = df.copy()
-    name_col = cols["name"]
-    out["ΤΜΗΜΑ_ΚΑΤΑΝΟΜΗΣ"] = out[name_col].map(lambda n: f"Τμήμα {chr(913 + assignment[n])}")
-    out = out.sort_values(["ΤΜΗΜΑ_ΚΑΤΑΝΟΜΗΣ", name_col])
+    """
+    Εξάγει Excel στη μορφή:
+        1. Συνολική κατανομή
+        2. Στατιστικά
+        3. Έλεγχος φιλιών
+        4. Έλεγχος συγκρούσεων
+        5. Α1, Α2, Α3... ξεχωριστό φύλλο ανά τμήμα
+    """
+    allocation_df = make_allocation_output(df, cols, assignment)
+    stats_df, spread_df = make_stats_output(df, cols, assignment, num_classes)
+    friendship_df = make_friendship_checks(assignment, pairs)
+    conflict_df = make_conflict_checks(assignment, conflicts)
 
-    stats = class_stats(df, cols, assignment, num_classes)
-    summary = pd.DataFrame([
-        {"ΕΛΕΓΧΟΣ": "Penalty score", "ΤΙΜΗ": score},
-        {"ΕΛΕΓΧΟΣ": "Αριθμός τμημάτων", "ΤΙΜΗ": num_classes},
-        {"ΕΛΕΓΧΟΣ": "Ιδανικά μεγέθη τμημάτων", "ΤΙΜΗ": ", ".join(map(str, target_sizes or []))},
-        {"ΕΛΕΓΧΟΣ": "Σπασμένες αμοιβαίες δυάδες", "ΤΙΜΗ": broken_pair_count(assignment, pairs)},
-        {"ΕΛΕΓΧΟΣ": "Συγκρούσεις στο ίδιο τμήμα", "ΤΙΜΗ": conflict_count(assignment, conflicts)},
-        {"ΕΛΕΓΧΟΣ": "Αριθμός αμοιβαίων δυάδων", "ΤΙΜΗ": len(pairs)},
-        {"ΕΛΕΓΧΟΣ": "Αριθμός δηλωμένων συγκρούσεων", "ΤΙΜΗ": len(conflicts)},
-    ])
+    class_columns = [
+        "ΟΝΟΜΑ", "ΦΥΛΟ", "ΠΑΙΔΙ_ΕΚΠΑΙΔΕΥΤΙΚΟΥ", "ΖΩΗΡΟΣ", "ΙΔΙΑΙΤΕΡΟΤΗΤΑ",
+        "ΚΑΛΗ_ΓΝΩΣΗ_ΕΛΛΗΝΙΚΩΝ", "ΦΙΛΟΙ", "ΣΥΓΚΡΟΥΣΗ", "ΕΠΙΔΟΣΗ"
+    ]
 
     with pd.ExcelWriter(output_path, engine="openpyxl") as writer:
-        out.to_excel(writer, sheet_name="ΚΑΤΑΝΟΜΗ", index=False)
-        stats.to_excel(writer, sheet_name="ΣΤΑΤΙΣΤΙΚΑ", index=False, startrow=0)
-        summary.to_excel(writer, sheet_name="ΕΛΕΓΧΟΙ", index=False, startrow=0)
+        allocation_df.to_excel(writer, sheet_name="Συνολική κατανομή", index=False)
 
-        # Απλή μορφοποίηση πλάτους στηλών
+        stats_df.to_excel(writer, sheet_name="Στατιστικά", index=False, startrow=0)
+        spread_df.to_excel(writer, sheet_name="Στατιστικά", index=False, startrow=len(stats_df) + 2)
+
+        friendship_df.to_excel(writer, sheet_name="Έλεγχος φιλιών", index=False)
+        conflict_df.to_excel(writer, sheet_name="Έλεγχος συγκρούσεων", index=False)
+
+        for c in range(num_classes):
+            label = class_label(c)
+            sub = allocation_df[allocation_df["ΤΜΗΜΑ"] == label][class_columns].reset_index(drop=True)
+            sub.to_excel(writer, sheet_name=label, index=False)
+
+        # Μορφοποίηση για να μοιάζει με το δείγμα
+        from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+        from openpyxl.utils import get_column_letter
+
+        header_fill = PatternFill("solid", fgColor="D9EAD3")
+        subheader_fill = PatternFill("solid", fgColor="D9E2F3")
+        thin = Side(style="thin", color="B7B7B7")
+        border = Border(left=thin, right=thin, top=thin, bottom=thin)
+
         for sheet_name in writer.book.sheetnames:
             ws = writer.book[sheet_name]
+            ws.freeze_panes = "A2"
+            for row in ws.iter_rows():
+                for cell in row:
+                    cell.alignment = Alignment(vertical="center", wrap_text=True)
+                    cell.border = border
+            for cell in ws[1]:
+                cell.font = Font(bold=True)
+                cell.fill = header_fill
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+            if sheet_name == "Στατιστικά":
+                second_header_row = len(stats_df) + 3
+                for cell in ws[second_header_row]:
+                    cell.font = Font(bold=True)
+                    cell.fill = subheader_fill
+                    cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
             for col_cells in ws.columns:
                 max_len = 0
-                col_letter = col_cells[0].column_letter
+                col_letter = get_column_letter(col_cells[0].column)
                 for cell in col_cells:
                     value = "" if cell.value is None else str(cell.value)
                     max_len = max(max_len, len(value))
-                ws.column_dimensions[col_letter].width = min(max_len + 2, 35)
-            for cell in ws[1]:
-                cell.font = cell.font.copy(bold=True)
+                ws.column_dimensions[col_letter].width = min(max(max_len + 2, 10), 35)
+
+            ws.row_dimensions[1].height = 24
+
+    return allocation_df, stats_df, friendship_df, conflict_df
 
 
 
@@ -582,7 +729,7 @@ def run_allocation(
     # Δημιουργία DataFrames για εμφάνιση στο Streamlit
     out = df.copy()
     name_col = cols["name"]
-    out["ΤΜΗΜΑ_ΚΑΤΑΝΟΜΗΣ"] = out[name_col].map(lambda x: f"Τμήμα {chr(913 + assignment[x])}")
+    out["ΤΜΗΜΑ_ΚΑΤΑΝΟΜΗΣ"] = out[name_col].map(lambda x: class_label(assignment[x]))
     out = out.sort_values(["ΤΜΗΜΑ_ΚΑΤΑΝΟΜΗΣ", name_col])
 
     stats = class_stats(df, cols, assignment, num_classes)
